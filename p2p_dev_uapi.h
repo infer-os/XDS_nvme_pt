@@ -34,7 +34,7 @@ struct p2p_io_param {
 	unsigned int flags;
 	int file_fd;
 	int host_pid;              /* calling process TGID; zero with registered memory */
-	__s32 mem_fd;              /* /dev/p2p_device fd holding VA table; ignored unless P2P_IO_F_REGISTERED_MEM is set */
+	__s32 mem_fd;              /* VA-table fd; used with P2P_IO_F_REGISTERED_MEM */
 	__u32 mem_reserved;        /* must be zero */
 	__u64 user_data;          /* echo'd in the completion event */
 	__u64 iov;                /* userspace pointer to struct p2p_iov[] */
@@ -158,10 +158,9 @@ struct topo_user_cfg {
 };
 
 /* Loop extents immediately follow the nr_devs bdev entries. */
-static inline struct topo_user_extent *topo_user_loop_extents(
-       struct topo_user_cfg *cfg)
+static inline struct topo_user_extent *topo_user_loop_extents(struct topo_user_cfg *cfg)
 {
-       return (struct topo_user_extent *)&cfg->bdevs[cfg->nr_devs];
+	return (struct topo_user_extent *)&cfg->bdevs[cfg->nr_devs];
 }
 
 /* Delete one topology pin from the fd receiving IOCTL_DEL_TOPO. */

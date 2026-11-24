@@ -22,7 +22,7 @@
 
 #include "dev.h"
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
+#if P2P_VERSION_LT(5, 15, 0)
 
 #define P2P_LEGACY_KERNEL
 
@@ -116,9 +116,9 @@ static inline enum rq_end_io_ret p2p_end_io(struct request *req, blk_status_t st
 
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
+#if P2P_VERSION_LT(6, 0, 0)
 
-typedef struct block_device p2p_bdev_handle;
+#define p2p_bdev_handle struct block_device
 
 #define P2P_BDEV_READ_MODE FMODE_READ
 
@@ -139,7 +139,7 @@ static inline struct block_device *p2p_handle_to_bdev(p2p_bdev_handle *handle)
 
 static inline struct block_device *p2p_bdev_whole(struct block_device *bdev)
 {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
+#if P2P_VERSION_LT(5, 15, 0)
 	return bdev->bd_contains;
 #else
 	return bdev_whole(bdev);
@@ -153,7 +153,7 @@ static inline sector_t p2p_bdev_nr_sectors(struct block_device *bdev)
 
 static inline void p2p_execute_rq_nowait(struct request *req, struct gendisk *disk)
 {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
+#if P2P_VERSION_LT(5, 15, 0)
 	blk_execute_rq_nowait(req->q, disk, req, true, req->end_io);
 #else
 	blk_execute_rq_nowait(disk, req, true, req->end_io);
@@ -167,7 +167,7 @@ static inline struct class *p2p_class_create(const char *name)
 
 #else
 
-typedef struct bdev_handle p2p_bdev_handle;
+#define p2p_bdev_handle struct bdev_handle
 
 #define P2P_BDEV_READ_MODE BLK_OPEN_READ
 

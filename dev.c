@@ -48,7 +48,7 @@
 /* Shared error budget for user-triggered memory registration failures. */
 static DEFINE_RATELIMIT_STATE(p2p_mem_ratelimit, 5 * HZ, 30);
 
-#define p2p_pr_err_ratelimit(fmt, ...) \
+#define p2p_pr_err_rl(fmt, ...) \
 	do { \
 		if (__ratelimit(&p2p_mem_ratelimit)) \
 			pr_err(fmt, ##__VA_ARGS__); \
@@ -216,7 +216,7 @@ static void p2p_publish_io_done(struct p2p_io_context *io_ctx);
 static void p2p_finalize_io_work(struct work_struct *work);
 #endif
 
-static struct file_operations dev_p2p_fops = {
+static const struct file_operations dev_p2p_fops = {
 	.owner = THIS_MODULE,
 	.open = p2p_open,
 	.release = p2p_release,
@@ -631,9 +631,9 @@ static int p2p_sort_mem_ranges(struct p2p_mem_range *ranges, unsigned int nr)
 	sort(ranges, nr, sizeof(*ranges), p2p_mem_range_cmp, NULL);
 	for (i = 1; i < nr; i++) {
 		if (ranges[i].addr < ranges[i - 1].addr + ranges[i - 1].size) {
-			p2p_pr_err_ratelimit("registered range 0x%llx+0x%llx overlaps 0x%llx+0x%llx\n",
-					     ranges[i].addr, ranges[i].size,
-					     ranges[i - 1].addr, ranges[i - 1].size);
+			p2p_pr_err_rl("registered range 0x%llx+0x%llx overlaps 0x%llx+0x%llx\n",
+				      ranges[i].addr, ranges[i].size,
+				      ranges[i - 1].addr, ranges[i - 1].size);
 			return -EINVAL;
 		}
 	}
@@ -658,8 +658,8 @@ static int p2p_check_mem_overlap(const struct list_head *existing,
 		} else if (r_end <= reg->addr) {
 			i++;
 		} else {
-			p2p_pr_err_ratelimit("register range 0x%llx+0x%llx overlaps existing 0x%llx+0x%llx\n",
-					     r_start, ranges[i].size, reg->addr, reg->size);
+			p2p_pr_err_rl("register range 0x%llx+0x%llx overlaps 0x%llx+0x%llx\n",
+				      r_start, ranges[i].size, reg->addr, reg->size);
 			return -EEXIST;
 		}
 	}
@@ -1664,11 +1664,8 @@ static void dump_io_ctx_crc32(const struct p2p_io_context *io_ctx)
 	dma_rmb();
 
 	buffer = kmalloc(PAGE_SIZE, GFP_KERNEL);
-	if (!buffer) {
-		pr_err("crc32 failed file=%pD length=0x%llx err=%d\n",
-		       io_ctx->file, io_ctx->data_size, -ENOMEM);
+	if (!buffer)
 		return;
-	}
 
 	for (i = 0; i < io_ctx->pa_iov_nr; i++) {
 		const struct p2p_pa_iov *iov = &io_ctx->pa_iov[i];
