@@ -101,7 +101,8 @@ int nds_init(struct nds_init_param *param)
 
 	/* Not thread-safe: see nds_api.h. Concurrent init is undefined. */
 	if (!param || param->flags || param->reserved1 || param->reserved2 || is_init() ||
-	    param->reserved3[0] || param->reserved3[1] || param->reserved3[2] || param->reserved3[3])
+	    param->reserved3[0] || param->reserved3[1] || param->reserved3[2] ||
+	    param->reserved3[3])
 		return -EINVAL;
 
 	/* Keep memory registration and topology ownership on separate fds. */

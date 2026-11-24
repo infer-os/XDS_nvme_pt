@@ -29,10 +29,10 @@
 #define P2P_DM_BUFFER_SIZE (16U << 10)
 
 #define P2P_LOOP_UNSUPPORTED_FIEMAP_FLAGS \
-       (FIEMAP_EXTENT_UNKNOWN | FIEMAP_EXTENT_DELALLOC | \
-        FIEMAP_EXTENT_ENCODED | FIEMAP_EXTENT_DATA_ENCRYPTED | \
-        FIEMAP_EXTENT_NOT_ALIGNED | FIEMAP_EXTENT_DATA_INLINE | \
-        FIEMAP_EXTENT_DATA_TAIL | FIEMAP_EXTENT_SHARED)
+	(FIEMAP_EXTENT_UNKNOWN | FIEMAP_EXTENT_DELALLOC | \
+	 FIEMAP_EXTENT_ENCODED | FIEMAP_EXTENT_DATA_ENCRYPTED | \
+	 FIEMAP_EXTENT_NOT_ALIGNED | FIEMAP_EXTENT_DATA_INLINE | \
+	 FIEMAP_EXTENT_DATA_TAIL | FIEMAP_EXTENT_SHARED)
 
 struct raid0_member {
 	int slot;
@@ -987,8 +987,7 @@ static void print_topo_cfg(const struct topo_user_cfg *cfg)
 				unwritten++;
 		}
 		if (cfg->extra[1])
-			printf("  loop extents: %llu unwritten: %llu "
-			       "raid0 chunk_shift: %llu\n",
+			printf("  loop extents: %llu unwritten: %llu raid0 chunk_shift: %llu\n",
 			       (unsigned long long)cfg->extra[0], unwritten,
 			       (unsigned long long)cfg->extra[1] - 1);
 		else

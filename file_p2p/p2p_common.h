@@ -11,22 +11,30 @@
 /* Open /dev/p2p_device O_RDWR|O_CLOEXEC. Returns fd or -errno. */
 int p2p_open_dev(void);
 
-/* Query IOCTL_GET_INFO, check the driver UAPI version, and store the full
+/*
+ * Query IOCTL_GET_INFO, check the driver UAPI version, and store the full
  * version word in @version_out. Returns 0, -EPROTONOSUPPORT or another
- * negative errno. */
+ * negative errno.
+ */
 int p2p_check_uapi(int dev_fd, uint32_t *version_out);
 
-/* Discover nvme/linear/raid0/loop topology for block device ID @dev_id and
+/*
+ * Discover nvme/linear/raid0/loop topology for block device ID @dev_id and
  * IOCTL_ADD_TOPO on @dev_fd. Requires sysfs and, for dm-linear,
- * /dev/mapper/control, but no target block device node. Returns 0 or -errno. */
+ * /dev/mapper/control, but no target block device node. Returns 0 or -errno.
+ */
 int p2p_add_topo(int dev_fd, dev_t dev_id);
 
-/* Delete the topology identified by block device ID @dev_id from @dev_fd.
- * Requires no target device node or sysfs lookup. Returns 0 or -errno. */
+/*
+ * Delete the topology identified by block device ID @dev_id from @dev_fd.
+ * Requires no target device node or sysfs lookup. Returns 0 or -errno.
+ */
 int p2p_del_topo(int dev_fd, dev_t dev_id);
 
-/* Delete the topology identified by open file/block-device @topo_fd from
- * @dev_fd. Returns 0 or -errno. */
+/*
+ * Delete the topology identified by open file/block-device @topo_fd from
+ * @dev_fd. Returns 0 or -errno.
+ */
 int p2p_del_topo_fd(int dev_fd, int topo_fd);
 
 /* Build extents covering [offset, offset + size), preallocating regular writes.

@@ -487,9 +487,9 @@ static PyObject *py_nds_io_getevents(PyObject *Py_UNUSED(self), PyObject *args)
 		timeout = &ts_storage;
 	}
 
-	Py_BEGIN_ALLOW_THREADS
+	Py_BEGIN_ALLOW_THREADS;
 	ret = nds_io_getevents(ctx, min_nr, nr, events, timeout);
-	Py_END_ALLOW_THREADS
+	Py_END_ALLOW_THREADS;
 
 	if (ret < 0) {
 		free(events);
