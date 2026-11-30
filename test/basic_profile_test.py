@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 
-RUNNER = Path(__file__).with_name("basic_test.sh")
+RUNNER = Path(__file__).resolve().with_name("basic_test.sh")
 BLOCK_LABELS = (
     "direct-nsid-1", "direct-nsid-2", "nvme-part", "linear", "linear-part",
     "raid0", "raid0-slot-order", "raid0-part", "raid0-same-ns",
@@ -19,11 +19,17 @@ source "$1"
 validate_basic_profile
 WORK_DIR=$2
 MOUNT_DIR=$2/mnt
+DEV2=/mock/scratch
 blockdev() { printf '67108864\n'; }
-generate_pattern() { :; }
+generate_pattern() { printf 'PATTERN %s %s\n' "$1" "$2"; }
 sync() { :; }
+mkfs.ext4() { mock_block_size=$4; }
+mount() { :; }
+umount() { :; }
+stat() { printf '%s\n' "$mock_block_size"; }
 run_write_pipeline() { printf 'WRITE %s %s\n' "$2" "$5"; }
 run_manifest() { printf 'READ %s %s %s\n' "$5" "$1" "$3"; }
+run_logged_rw_case() { printf 'LOGGED %s\n' "$*"; }
 for label in direct-nsid-1 direct-nsid-2 nvme-part linear linear-part raid0 raid0-slot-order raid0-part raid0-same-ns; do
     case $label in
         direct-nsid-1 | direct-nsid-2 | nvme-part) boundary=0 ;;
@@ -34,9 +40,7 @@ for label in direct-nsid-1 direct-nsid-2 nvme-part linear linear-part raid0 raid
     run_block_matrix /mock/device "$label" 100 "$boundary"
 done
 for label in direct nvme-part linear linear-part raid0 raid0-part; do
-    for size in $(basic_fs_sizes "$label"); do
-        run_filesystem_matrix /mock/device "$label-ext4-$size" "$size" 100
-    done
+    run_ext4_sizes /mock/device "$label"
 done
 '''
 
@@ -53,14 +57,28 @@ def collect(profile: str):
             for p in Path(tmp).glob("*.tsv")
         }
         writes = {line for line in result.stdout.splitlines() if line.startswith("WRITE ")}
-        return manifests, writes
+        completion = [
+            line.replace(tmp, "/work").replace(str(RUNNER.parent), "/test")
+            for line in result.stdout.splitlines() if "completion-length" in line
+        ]
+        return manifests, writes, completion
 
 
 class BasicProfileTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.quick, cls.quick_writes = collect("quick")
-        cls.full, cls.full_writes = collect("full")
+        cls.quick, cls.quick_writes, cls.quick_completion = collect("quick")
+        cls.full, cls.full_writes, cls.full_completion = collect("full")
+
+    def test_completion_lengths_run_once_in_both_profiles(self):
+        fixture = "/work/mnt/data/completion-length.dat"
+        expected = [
+            f"PATTERN {fixture} 1048576",
+            "LOGGED direct-ext4-4096-length.nds-c.single /test/nds_api_test "
+            f"--topology {fixture} --mode completion-length",
+        ]
+        self.assertEqual(self.quick_completion, expected)
+        self.assertEqual(self.full_completion, expected)
 
     def test_full_preserves_exhaustive_matrix(self):
         expected = {

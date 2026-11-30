@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -15,6 +16,7 @@
 
 #include <linux/fs.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 
 #include "nds_api.h"
 #include "nds_api_internal.h"
@@ -35,6 +37,7 @@ enum run_mode {
 	MODE_CQ_RACE_DRAIN,
 	MODE_CQ_RACE_DRAIN_LIVE,
 	MODE_REJECT,
+	MODE_COMPLETION_LENGTH,
 };
 
 struct test_case {
@@ -119,8 +122,9 @@ static void usage(const char *program)
 	fprintf(stderr,
 		"Usage: %s --topology <block-device> [--manifest <tsv>] "
 		"--mode <single|queued|threaded|stress|cq-race|cq-race-drain|cq-race-drain-live|reject> "
-		"[--registered-mem] [stress options]\n",
-		program);
+		"[--registered-mem] [stress options]\n"
+		"       %s --topology <1-MiB-file> --mode completion-length\n",
+		program, program);
 }
 
 static int parse_ulong(const char *text, unsigned long *value)
@@ -716,10 +720,67 @@ out:
 	return err;
 }
 
-static int expect_case(const char *name, int ret, int expected)
+static int expect_case(const char *name, int64_t ret, int64_t expected)
 {
-	printf("api=nds-c case=%s ret=%d expected=%d\n", name, ret, expected);
+	printf("api=nds-c case=%s ret=%" PRId64 " expected=%" PRId64 "\n",
+	       name, ret, expected);
 	return ret == expected ? 0 : -EINVAL;
+}
+
+static int expect_completion_length(struct nds_io_ctx *ctx,
+				    struct nds_io_cb *cb, const char *name,
+				    int64_t expected)
+{
+	struct timespec timeout = { .tv_sec = HARVEST_TIMEOUT_SEC };
+	struct nds_io_event event;
+	int ret;
+
+	ret = nds_io_submit(ctx, 1, cb);
+	if (ret != 1)
+		return expect_case(name, ret, 1);
+
+	ret = nds_io_getevents(ctx, 1, 1, &event, &timeout);
+	if (ret != 1)
+		return expect_case(name, ret ? ret : -ETIMEDOUT, 1);
+
+	return expect_case(name, event.res, expected);
+}
+
+static int check_completion_lengths(struct nds_io_ctx *ctx, int fd)
+{
+	static const struct {
+		const char *name;
+		uint32_t iov_cnt;
+		uint32_t second_len;
+		int64_t expected;
+	} cases[] = {
+		{ "completion-length-single-iov", 1, 0, 512 },
+		{ "completion-length-equal-iov", 2, 512, 1024 },
+		{ "completion-length-mixed-iov", 2, 1024, 1536 },
+	};
+	struct nds_io_vec iov[] = {
+		{ .buf_addr = 0, .buf_len = 512 },
+		{ .buf_addr = 8192 },
+	};
+	struct nds_io_cb cb = {
+		.opcode = NDS_IO_OP_PREAD,
+		.rw_flags = NDS_IO_F_REGISTERED_MEM,
+		.obj.fd = fd,
+		.iov = iov,
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		int err;
+
+		cb.iov_cnt = cases[i].iov_cnt;
+		iov[1].buf_len = cases[i].second_len;
+		err = expect_completion_length(ctx, &cb, cases[i].name,
+					       cases[i].expected);
+		if (err)
+			return err;
+	}
+	return 0;
 }
 
 static int init_nds(void)
@@ -749,6 +810,72 @@ static int register_nds_fs(int32_t *topo_fds, uint32_t topo_fd_cnt)
 	};
 
 	return nds_register_fs(&desc);
+}
+
+static int run_file_completion_lengths(const char *path)
+{
+	enum { FILE_SIZE = 1 << 20, IOV_COUNT = 16, IOV_STRIDE = 128 << 10 };
+	struct nds_io_vec iov[IOV_COUNT] = { 0 };
+	struct nds_io_cb cb = {
+		.opcode = NDS_IO_OP_PREAD,
+		.iov = iov,
+		.iov_cnt = IOV_COUNT,
+	};
+	struct nds_io_ctx *ctx = NULL;
+	struct stat st;
+	unsigned int i;
+	int32_t fd;
+	int err;
+	int destroy_err;
+
+	fd = open(path, O_RDONLY | O_DIRECT);
+	if (fd < 0)
+		return -errno;
+	if (fstat(fd, &st) < 0) {
+		err = -errno;
+		goto out_close;
+	}
+	if (!S_ISREG(st.st_mode) || st.st_size != FILE_SIZE) {
+		fprintf(stderr, "%s must be a 1 MiB regular file\n", path);
+		err = -EINVAL;
+		goto out_close;
+	}
+
+	err = init_nds();
+	if (err)
+		goto out_close;
+	err = register_nds_fs(&fd, 1);
+	if (err)
+		goto out_exit;
+	err = nds_io_new_ctx(&(struct nds_io_ctx_param){ .max_io_cnt = 1 },
+			     &ctx);
+	if (err)
+		goto out_exit;
+
+	cb.obj.fd = fd;
+	/* Leave gaps between vectors so adjacent buffers cannot be merged. */
+	for (i = 0; i < IOV_COUNT; i++) {
+		iov[i].buf_addr = i * IOV_STRIDE;
+		iov[i].buf_len = 64 << 10;
+	}
+	err = expect_completion_length(ctx, &cb, "completion-1m-equal-iov",
+				       FILE_SIZE);
+	if (!err) {
+		for (i = 0; i < IOV_COUNT; i++)
+			iov[i].buf_len = (i % 2 ? 96 : 32) << 10;
+		err = expect_completion_length(ctx, &cb,
+					       "completion-1m-mixed-iov",
+					       FILE_SIZE);
+	}
+
+	destroy_err = nds_io_destroy_ctx(ctx);
+	if (!err)
+		err = destroy_err;
+out_exit:
+	nds_exit();
+out_close:
+	close(fd);
+	return err;
 }
 
 static int run_reject(const char *topology)
@@ -864,8 +991,9 @@ static int run_reject(const char *topology)
 
 	/*
 	 * Test incremental registration, overlap rejection (-EEXIST),
-	 * cross-registration scatter, size mismatch (-EINVAL), out-of-region
-	 * (-ERANGE), and out-of-order unregistration.
+	 * completion lengths for single and cross-registration scatter reads,
+	 * size mismatch (-EINVAL), out-of-region (-ERANGE), and out-of-order
+	 * unregistration.
 	 */
 	{
 		struct nds_mem_range reg_range = { .addr = 0, .size = 4096 };
@@ -874,12 +1002,6 @@ static int run_reject(const char *topology)
 		struct nds_mem_desc reg = { .ranges = &reg_range, .nr = 1 };
 		struct nds_mem_desc second = { .ranges = &second_range, .nr = 1 };
 		struct nds_mem_desc wrong = { .ranges = &wrong_range, .nr = 1 };
-		struct nds_io_vec scatter_iov[2] = {
-			{ .buf_addr = 0, .buf_len = 512 },
-			{ .buf_addr = 8192, .buf_len = 512 },
-		};
-		struct nds_io_cb scatter_cb = cb;
-		struct nds_io_event ev = { 0 };
 		bool second_registered = false;
 
 		ret = nds_register_mem(&reg);
@@ -895,17 +1017,7 @@ static int run_reject(const char *topology)
 		if (err)
 			goto unreg_first;
 		second_registered = true;
-		scatter_cb.rw_flags = NDS_IO_F_REGISTERED_MEM;
-		scatter_cb.host_pid = 0;
-		scatter_cb.iov = scatter_iov;
-		scatter_cb.iov_cnt = 2;
-		ret = nds_io_submit(ctx, 1, &scatter_cb);
-		err = expect_case("accept-reg-cross-reg-scatter", ret, 1);
-		if (!err) {
-			ret = nds_io_getevents(ctx, 1, 1, &ev, NULL);
-			err = expect_case("accept-reg-cross-reg-scatter-ev",
-					  ret == 1 ? (int)ev.res : ret, 1024);
-		}
+		err = check_completion_lengths(ctx, topo_fd);
 		if (err)
 			goto unreg_both;
 		ret = nds_unregister_mem(&wrong);
@@ -2328,6 +2440,8 @@ int main(int argc, char **argv)
 				mode = MODE_CQ_RACE_DRAIN_LIVE;
 			else if (!strcmp(optarg, "reject"))
 				mode = MODE_REJECT;
+			else if (!strcmp(optarg, "completion-length"))
+				mode = MODE_COMPLETION_LENGTH;
 			else {
 				usage(argv[0]);
 				return EXIT_FAILURE;
@@ -2380,6 +2494,13 @@ int main(int argc, char **argv)
 	if (!mode_set || !topology || optind != argc) {
 		usage(argv[0]);
 		return EXIT_FAILURE;
+	}
+	if (mode == MODE_COMPLETION_LENGTH) {
+		err = run_file_completion_lengths(topology);
+		if (err)
+			fprintf(stderr, "completion length test failed: %s (%d)\n",
+				strerror(-err), err);
+		return err ? EXIT_FAILURE : EXIT_SUCCESS;
 	}
 	if (mode == MODE_REJECT) {
 		struct nds_init_param invalid_init = { 0 };
@@ -2633,6 +2754,7 @@ reject_out:
 	case MODE_CQ_RACE_DRAIN:
 	case MODE_CQ_RACE_DRAIN_LIVE:
 	case MODE_REJECT:
+	case MODE_COMPLETION_LENGTH:
 		err = -EINVAL;
 		break;
 	}

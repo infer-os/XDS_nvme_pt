@@ -94,13 +94,17 @@ test_default_suite_selection()
     download_guest_artifacts() { :; }
     run_suite() { printf '%s\n' "$*"; }
 
-    local actual expected
-    actual=$(run_variant nokasan)
-    expected=$(printf '%s\n' \
-        'nokasan basic basic_test.sh XDS_BASIC_PROFILE=quick' \
-        "nokasan stress-raid0 stress_test.sh XDS_STRESS_MODE=raid0 XDS_STRESS_ITERATIONS=16" \
-        "nokasan cq-check-raid0 cq_check_test.sh XDS_STRESS_MODE=raid0")
-    [[ $actual == "$expected" ]]
+    local actual expected profile variant
+    for variant in nokasan kasan; do
+        for profile in quick full; do
+            actual=$(XDS_BASIC_PROFILE=$profile run_variant "$variant")
+            expected=$(printf '%s\n' \
+                "$variant basic basic_test.sh XDS_BASIC_PROFILE=$profile" \
+                "$variant stress-raid0 stress_test.sh XDS_STRESS_MODE=raid0 XDS_STRESS_ITERATIONS=16" \
+                "$variant cq-check-raid0 cq_check_test.sh XDS_STRESS_MODE=raid0")
+            [[ $actual == "$expected" ]] || return 1
+        done
+    done
 )
 
 test_default_suite_selection

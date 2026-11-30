@@ -518,7 +518,7 @@ run_filesystem_matrix()
 run_ext4_sizes()
 {
 	local target=$1 label=$2
-	local actual_block_size block_size phase_seed
+	local actual_block_size block_size phase_seed completion_file
 	local -a sizes
 
 	mapfile -t sizes < <(basic_fs_sizes "$label")
@@ -533,6 +533,14 @@ run_ext4_sizes()
 		phase_seed=$SEED
 		run_filesystem_matrix "$target" "$label-ext4-$block_size" \
 			"$block_size" "$phase_seed"
+		if [[ $label == direct && $block_size == 4096 ]]; then
+			completion_file="$MOUNT_DIR/data/completion-length.dat"
+			generate_pattern "$completion_file" $((1 << 20)) "$phase_seed"
+			log "NDS completion lengths for a 1 MiB file"
+			run_logged_rw_case "direct-ext4-4096-length.nds-c.single" \
+				"$SCRIPT_DIR/nds_api_test" --topology "$completion_file" \
+				--mode completion-length
+		fi
 		# DEV2 must be independent scratch, never a mounted DM/MD component.
 		if [[ $label == direct ]]; then
 			log "Regular-file raw write coverage"
@@ -772,7 +780,8 @@ main()
 	log "Topology delete API"
 	"$SCRIPT_DIR/topo_test" --topology "$DEV1"
 	log "NDS rejection coverage"
-	"$SCRIPT_DIR/nds_api_test" --topology "$DEV1" --mode reject
+	run_logged_rw_case "nds-rejection.nds-c.rejection" \
+		"$SCRIPT_DIR/nds_api_test" --topology "$DEV1" --mode reject
 	env "PYTHONPATH=$REPO_ROOT/file_p2p" python3 \
 		"$SCRIPT_DIR/python_nds_api_test.py" --topology "$DEV1" --mode reject
 	# Fixed CQ accounting has its own bounded suite; timed live pressure
