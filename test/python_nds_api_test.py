@@ -141,20 +141,20 @@ def destroy_ctx(ctx) -> None:
         raise RuntimeError(f"nds.io_destroy_ctx returned {result}")
 
 
-def harvest(ctx, nr: int) -> None:
-    got = 0
-    while got < nr:
-        events = nds.io_getevents(ctx, 1, nr - got, HARVEST_TIMEOUT_SEC)
+def harvest(ctx, expected: dict[int, int]) -> None:
+    while expected:
+        events = nds.io_getevents(ctx, 1, len(expected), HARVEST_TIMEOUT_SEC)
         if isinstance(events, int):
             raise RuntimeError(f"nds.io_getevents returned {events}")
         if not events:
             raise TimeoutError(errno.ETIMEDOUT, "nds.io_getevents timed out")
         for user_data, result in events:
-            if result:
+            length = expected.pop(user_data, None)
+            if result != length:
                 raise RuntimeError(
-                    f"NDS completion user_data={user_data} returned {result}"
+                    f"NDS completion user_data={user_data} returned {result}, "
+                    f"expected {length}"
                 )
-        got += len(events)
 
 
 def submit(ctx, test: TestCase, flags: int, user_data: int = 0) -> None:
@@ -295,7 +295,7 @@ def run_reject(topology: str) -> None:
                 1,
             )
             events = nds.io_getevents(ctx, 1, 1)
-            if events != [(20, 0)]:
+            if events != [(20, 1024)]:
                 raise RuntimeError(f"cross-reg scatter events={events}")
             require(
                 "reject-reg-unregister-size",
@@ -435,7 +435,7 @@ def run_single(ctx, tests: List[TestCase], flags: int) -> None:
         submit(ctx, test, flags, index)
         check_result(test)
         if test.expected == 0:
-            harvest(ctx, 1)
+            harvest(ctx, {index: test.length})
 
 
 def run_queued(ctx, tests: List[TestCase], flags: int) -> None:
@@ -444,7 +444,7 @@ def run_queued(ctx, tests: List[TestCase], flags: int) -> None:
     for index, test in enumerate(tests):
         submit(ctx, test, flags, index)
         check_result(test)
-    harvest(ctx, len(tests))
+    harvest(ctx, {index: test.length for index, test in enumerate(tests)})
 
 
 def run_threaded(tests: List[TestCase], flags: int) -> None:
@@ -466,7 +466,7 @@ def run_threaded(tests: List[TestCase], flags: int) -> None:
             ctx = new_ctx(4)
             submit(ctx, test, flags)
             if test.result == 0:
-                harvest(ctx, 1)
+                harvest(ctx, {0: test.length})
         except BaseException as error:
             fail(error)
         finally:
@@ -702,7 +702,7 @@ def run_stress(
                             raise RuntimeError(
                                 f"{test.case_id}: io_submit returned {test.result}"
                             )
-                        harvest(ctx, 1)
+                        harvest(ctx, {0: test.length})
                     except BaseException as error:
                         fail(error)
                 if not wait_phase():
@@ -1010,11 +1010,6 @@ def cq_race_reaper(context: CqRaceContext) -> None:
             context.fail(RuntimeError(f"nds.io_getevents returned {events}"))
             break
         for user_data, res in events:
-            if res != 0:
-                context.fail(
-                    RuntimeError(f"getevents res={res} for user_data={user_data}")
-                )
-                break
             if context.live_drain_submit_overlap:
                 slot = int(user_data)
                 with context.live_slots_lock:
@@ -1025,6 +1020,11 @@ def cq_race_reaper(context: CqRaceContext) -> None:
                         context.live_slots[slot] = None
                 if entry is None:
                     context.fail(RuntimeError(f"bad live slot {slot}"))
+                    break
+                if res != entry[1]:
+                    context.fail(
+                        RuntimeError(f"getevents res={res} for user_data={user_data}")
+                    )
                     break
                 try:
                     context.allocator.release(entry[0], entry[1])
@@ -1054,6 +1054,11 @@ def cq_race_reaper(context: CqRaceContext) -> None:
                         break
                     context.seen[index] = True
                 test = context.matrix[iteration][worker]
+                if res != test.length:
+                    context.fail(
+                        RuntimeError(f"getevents res={res} for user_data={user_data}")
+                    )
+                    break
                 try:
                     context.allocator.release(test.cmb_va, test.length)
                 except BaseException as error:

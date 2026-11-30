@@ -51,7 +51,9 @@ static int read_one(int fd, struct p2p_io_param *io)
 	int ret = call(fd, IOCTL_SUBMIT_IO, &batch);
 	if (ret != 1) return ret < 0 ? ret : -EPROTO;
 	ret = call(fd, IOCTL_GET_IO_EVENTS, &events);
-	return ret == 1 ? event.res : (ret < 0 ? ret : -ETIMEDOUT);
+	if (ret != 1) return ret < 0 ? ret : -ETIMEDOUT;
+	if (event.res < 0) return event.res;
+	return event.res == 512 ? 0 : -EPROTO;
 }
 int main(int argc, char **argv)
 {

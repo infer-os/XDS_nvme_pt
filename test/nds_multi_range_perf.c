@@ -246,10 +246,11 @@ static void run_pass(struct bench *b, uint64_t *bytes_out, double *sec_out, doub
 				die("bad completion cookie", -EINVAL);
 			if (!b->slots[id].busy)
 				die("duplicate completion", -EINVAL);
-			if (b->events[k].res) {
+			if (b->events[k].res != (int64_t)b->iocb_size) {
 				fprintf(stderr, "I/O failed slot=%" PRIu64 " res=%" PRId64 "\n", id,
 					b->events[k].res);
-				die("completion", (int)b->events[k].res);
+				die("completion", b->events[k].res < 0 ?
+				    (int)b->events[k].res : -EIO);
 			}
 			b->slots[id].busy = false;
 			inflight--;

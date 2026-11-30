@@ -366,8 +366,8 @@ int main(int argc, char **argv)
 	n = nds_io_getevents(ctx, 1, 1, &ev, NULL);
 	if (n != 1)
 		die("nds_io_getevents", n < 0 ? n : -EIO);
-	if (ev.res)
-		die("I/O failed", (int)ev.res);
+	if (ev.res != length)
+		die("I/O failed", ev.res < 0 ? (int)ev.res : -EIO);
 
 	err = xds_hbm_memcpy_d2h(hbm_buf, hbm.addr, length);
 	if (err)

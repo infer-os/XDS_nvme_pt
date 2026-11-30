@@ -285,12 +285,12 @@ def main() -> int:
                         if isinstance(events, int):
                             raise RuntimeError(f"io_getevents returned {events}")
                         for user_data, res in events:
-                            if res != 0:
-                                raise RuntimeError(f"I/O failed res={res}")
                             slot = int(user_data)
                             if not slots[slot]["busy"]:
                                 raise RuntimeError(f"unexpected slot {slot}")
-                            completed += slots[slot]["length"]
+                            if res != slots[slot]["length"]:
+                                raise RuntimeError(f"I/O failed slot={slot} res={res}")
+                            completed += res
                             slots[slot]["busy"] = False
                             inflight -= 1
                             ios += 1

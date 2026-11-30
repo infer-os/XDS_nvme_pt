@@ -795,15 +795,16 @@ int main(int argc, char **argv)
 			for (j = 0; j < got; j++) {
 				uint32_t slot = (uint32_t)events[j].user_data;
 
-				if (events[j].res) {
+				if (slot >= qd || !slots[slot].busy)
+					die("bad completion cookie", -EINVAL);
+				if (events[j].res != (int64_t)slots[slot].length) {
 					fprintf(stderr,
 						"I/O failed slot=%u res=%" PRId64
 						"\n",
 						slot, events[j].res);
-					die("completion", (int)events[j].res);
+					die("completion", events[j].res < 0 ?
+					    (int)events[j].res : -EIO);
 				}
-				if (slot >= qd || !slots[slot].busy)
-					die("bad completion cookie", -EINVAL);
 				if (verify_each) {
 					err = verify_slot_crc(file_fd,
 							      &slots[slot],

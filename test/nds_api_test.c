@@ -562,7 +562,7 @@ static void *thread_worker(void *argument)
 	struct worker *worker = argument;
 	struct expected_io_event expected = {
 		.user_data = 0,
-		.res = 0,
+		.res = worker->test->length,
 	};
 	struct nds_io_ctx *ctx = NULL;
 	int err;
@@ -604,7 +604,7 @@ static int run_single(struct nds_io_ctx *ctx, struct test_case *tests,
 	for (i = 0; i < count; i++) {
 		struct expected_io_event expected = {
 			.user_data = i,
-			.res = 0,
+			.res = tests[i].length,
 		};
 
 		err = submit_case(ctx, &tests[i], flags, i);
@@ -645,7 +645,7 @@ static int run_queued(struct nds_io_ctx *ctx, struct test_case *tests,
 		if (err)
 			goto out;
 		expected[accepted].user_data = i;
-		expected[accepted].res = 0;
+		expected[accepted].res = tests[i].length;
 		accepted++;
 	}
 	err = harvest_io(ctx, expected, accepted);
@@ -903,9 +903,8 @@ static int run_reject(const char *topology)
 		err = expect_case("accept-reg-cross-reg-scatter", ret, 1);
 		if (!err) {
 			ret = nds_io_getevents(ctx, 1, 1, &ev, NULL);
-			if (ret != 1 || ev.res != 0)
-				err = expect_case("accept-reg-cross-reg-scatter-ev",
-						  ret == 1 ? (int)ev.res : ret, 0);
+			err = expect_case("accept-reg-cross-reg-scatter-ev",
+					  ret == 1 ? (int)ev.res : ret, 1024);
 		}
 		if (err)
 			goto unreg_both;
@@ -1158,7 +1157,7 @@ static int submit_stress_case(struct nds_io_ctx *ctx, struct stress_case *test,
 	uint64_t user_data = (uint64_t)test->iteration << 32 | test->worker;
 	struct expected_io_event expected = {
 		.user_data = user_data,
-		.res = 0,
+		.res = test->length,
 	};
 	struct nds_io_vec iov = {
 		.buf_addr = test->cmb_va,
@@ -1673,8 +1672,7 @@ static void *cq_race_reaper(void *argument)
 			size_t index;
 
 			if (events[i].reserved[0] || events[i].reserved[1] ||
-			    events[i].reserved[2] || events[i].reserved[3] ||
-			    events[i].res != 0) {
+			    events[i].reserved[2] || events[i].reserved[3]) {
 				cq_race_fail(context, -EINVAL, "bad event",
 					     UINT_MAX);
 				break;
@@ -1696,6 +1694,10 @@ static void *cq_race_reaper(void *argument)
 						     "bad live slot", worker);
 					break;
 				}
+				if (events[i].res != (int64_t)context->live_slots[slot].length) {
+					cq_race_fail(context, -EINVAL, "bad event result", worker);
+					break;
+				}
 				release_err = va_release(
 					&context->allocator,
 					context->live_slots[slot].va,
@@ -1712,6 +1714,10 @@ static void *cq_race_reaper(void *argument)
 				if (context->seen[index]) {
 					cq_race_fail(context, -EEXIST,
 						     "dup event", worker);
+					break;
+				}
+				if (events[i].res != (int64_t)context->matrix[index]->length) {
+					cq_race_fail(context, -EINVAL, "bad event result", worker);
 					break;
 				}
 				context->seen[index] = 1;
