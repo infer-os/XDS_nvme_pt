@@ -185,7 +185,7 @@ struct nds_io_ctx_param {
 | 收割原型 | `CUfileError_t cuFileBatchIOGetStatus(CUfileBatchHandle_t batch_idp, unsigned min_nr, unsigned* nr, CUfileIOEvents_t *iocbp, struct timespec* timeout);` | `int nds_io_getevents(struct nds_io_ctx *ctx, int min_nr, int nr, struct nds_io_event *events, struct timespec *timeout);` |
 | 提交返回 | `CUfileError_t`，实际完成由事件给出 | 返回**已接受的数量**（正）；批量中途失败返回已接受数量；一个都没接受返回 `-errno`（fail-stop，类似 Linux `io_submit`） |
 | 完成返回 | 通过 `nr` 出参 + `CUfileIOEvents_t` | 返回**填充的事件数**（`>= 0`）；失败 `-errno` |
-| 完成状态 | `CUfileStatus_t`（WAITING/PENDING/COMPLETE/FAILED/…）+ `ret` | `res`：成功为 `0`，失败为负 errno（不是字节数） |
+| 完成状态 | `CUfileStatus_t`（WAITING/PENDING/COMPLETE/FAILED/…）+ `ret` | `res`：成功为传输字节数，失败为负 errno |
 | cookie | `CUfileIOParams_t.cookie` | `nds_io_cb.user_data`，在事件中回显 |
 | 超时 | `struct timespec* timeout` | `struct timespec* timeout`；`NULL` 永久等待，`{0,0}` 非阻塞 |
 | 空队列行为 | 按 timeout 语义 | 无在途 I/O 时**立即返回 0**（即使 `min_nr > 0`） |
@@ -227,7 +227,7 @@ struct nds_io_cb {
 
 struct nds_io_event {
     uint64_t user_data;
-    int64_t res;                 /* 0 = 成功；负值 = -errno */
+    int64_t res;                 /* 传输字节数；负值 = -errno */
     uint64_t reserved[4];        /* 必须为 0 */
 };
 ```
@@ -353,7 +353,7 @@ int main(void)
     ret = nds_io_getevents(ctx, 1, 1, &ev, NULL);
     assert(ret == 1);
     assert(ev.user_data == 0x1234);
-    assert(ev.res == 0);              /* 0 = 成功；负值 = -errno */
+    assert(ev.res == BUF_SIZE);       /* 完整传输 */
 
     /* 7. 拆除 */
     nds_io_destroy_ctx(ctx);
@@ -421,7 +421,7 @@ assert ret == 1
 
 # 收割：返回 [(user_data, res), ...]，失败返回负 errno
 events = nds.io_getevents(ctx, 1, 1, timeout_sec=5.0)
-assert events == [(0x1234, 0)]
+assert events == [(0x1234, tensor.numel())]
 
 nds.io_destroy_ctx(ctx)
 nds.unregister_fs([topo_fd])
