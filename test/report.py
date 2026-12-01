@@ -14,7 +14,7 @@ from typing import Any, Deque, Dict, Iterable, List, Optional, Tuple
 
 CASE_RE = re.compile(
     r"api=(\S+)\s+case=(.+?)(?:\s+va=0x[0-9a-fA-F]+)?\s+"
-    r"ret=(-?\d+)\s+expected=(-?\d+)"
+    r"ret=(-?\d+)\s+expected=(-?\d+(?:\|-?\d+)*)(?=\s|$)"
 )
 CRC_PASS_RE = re.compile(
     r"crc-pass case=(\S+) crc32=0x([0-9a-fA-F]{8})"
@@ -66,12 +66,17 @@ class TestCaseResult:
     expected: int
     actual: int
     passed: bool
+    expected_alternatives: Tuple[int, ...] = ()
     crc_match: Optional[bool] = None
     crc_expected: Optional[int] = None
     crc_actual: Optional[int] = None
     kernel_variant: str = ""
     kernel_version: str = ""
     kasan_enabled: bool = False
+
+    @property
+    def expected_display(self) -> str:
+        return "|".join(map(str, (self.expected, *self.expected_alternatives)))
 
 
 @dataclass
@@ -113,7 +118,7 @@ def parse_cases(text: str) -> List[TestCaseResult]:
         if occurrence > 1:
             case_id = f"{source_case_id}#{occurrence}"
         actual = int(match.group(3))
-        expected = int(match.group(4))
+        expected, *alternatives = map(int, match.group(4).split("|"))
         cases.append(
             TestCaseResult(
                 case_id=case_id,
@@ -126,7 +131,8 @@ def parse_cases(text: str) -> List[TestCaseResult]:
                 io_mode="",
                 expected=expected,
                 actual=actual,
-                passed=actual == expected,
+                passed=actual == expected or actual in alternatives,
+                expected_alternatives=tuple(alternatives),
             )
         )
     return cases
@@ -325,6 +331,7 @@ def case_signature(case: TestCaseResult) -> Tuple[Any, ...]:
         case.memory_mode,
         case.io_mode,
         case.expected,
+        case.expected_alternatives,
     )
 
 
@@ -510,6 +517,9 @@ def validate_report(report: FullReport) -> List[str]:
         if set(kasan_suites) != set(nokasan_suites):
             errors.append("suite labels differ between kernel variants")
         for label in sorted(set(kasan_suites) & set(nokasan_suites)):
+            # The timed smoke run can submit a different number of requests.
+            if label.startswith("cq-race-drain-live-smoke."):
+                continue
             kasan_cases = Counter(
                 case_signature(case)
                 for case in kasan_suites[label].cases
@@ -631,7 +641,8 @@ def write_markdown(report: FullReport, path: Path) -> None:
             )
             lines.append(
                 f"| {markdown_cell(case.case_id)} | {case.api} | "
-                f"{case.memory_mode} | {case.io_mode} | {case.expected} | "
+                f"{case.memory_mode} | {case.io_mode} | "
+                f"{markdown_cell(case.expected_display)} | "
                 f"{case.actual} | {'PASS' if case.passed else 'FAIL'} | "
                 f"{crc_status(case)} | {crc_expected} | {crc_actual} |"
             )
@@ -706,7 +717,7 @@ def write_tsv(report: FullReport, path: Path) -> None:
                     case.api,
                     case.memory_mode,
                     case.io_mode,
-                    case.expected,
+                    case.expected_display,
                     case.actual,
                     "PASS" if case.passed else "FAIL",
                     crc_status(case),

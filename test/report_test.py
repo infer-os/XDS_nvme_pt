@@ -336,6 +336,42 @@ class ReportTest(unittest.TestCase):
             ["registered read", "registered read#2"],
         )
 
+    def test_alternate_expected_results(self) -> None:
+        cases = REPORT.parse_cases(
+            "api=c case=outside namespace ret=-5 expected=-5|-121\n"
+            "api=c case=outside namespace ret=-121 expected=-5|-121\n"
+            "api=c case=outside namespace ret=-22 expected=-5|-121\n"
+        )
+        self.assertEqual([case.passed for case in cases], [True, True, False])
+        self.assertEqual(cases[1].expected, -5)
+        self.assertEqual(cases[1].expected_alternatives, (-121,))
+        self.assertEqual(cases[1].expected_display, "-5|-121")
+
+    def test_timed_cq_smoke_allows_different_case_sets(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            create_complete_fixture(base)
+            label = "cq-race-drain-live-smoke.nds-c"
+            for variant, count in (("nokasan", 2), ("kasan", 3)):
+                directory = base / variant
+                (directory / f"{label}.dmesg").touch()
+                (directory / f"{label}.out").write_text(
+                    "".join(
+                        f"api=nds-c case=smoke-{i} ret=0 expected=0\n"
+                        for i in range(count)
+                    ),
+                    encoding="utf-8",
+                )
+            self.assertEqual(REPORT.build_report(base).validation_errors, [])
+
+            (base / "kasan" / f"{label}.out").write_text(
+                "api=nds-c case=smoke-0 ret=-5 expected=0\n", encoding="utf-8",
+            )
+            self.assertIn(
+                f"kasan/{label}: 1 test cases failed",
+                REPORT.build_report(base).validation_errors,
+            )
+
     def test_registered_memory_dimensions(self) -> None:
         self.assertEqual(
             REPORT.suite_dimensions("mem-registration.c.registered"),
