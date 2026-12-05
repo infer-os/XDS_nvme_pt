@@ -42,6 +42,9 @@ struct xds_hbm_set {
 /* Returns 0 on success, negative errno-style or positive ACL error. */
 int xds_hbm_alloc(struct xds_hbm_buf *buf, int device_id, size_t size,
 		  int malloc_policy);
+/* A null or empty ACL path uses the default loader search. */
+int xds_hbm_alloc_with_acl(struct xds_hbm_buf *buf, int device_id, size_t size,
+			   int malloc_policy, const char *acl_path);
 void xds_hbm_free(struct xds_hbm_buf *buf);
 
 /*
@@ -59,5 +62,6 @@ void xds_hbm_free_set(struct xds_hbm_set *set);
  * Requires an active xds_hbm_alloc on the same device (set_device still in effect).
  */
 int xds_hbm_memcpy_d2h(void *host, const void *device, size_t n);
+int xds_hbm_memcpy_h2d(void *device, const void *host, size_t n);
 
 #endif /* XDS_HBM_ACL_H */

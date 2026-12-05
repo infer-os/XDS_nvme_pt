@@ -13,10 +13,10 @@ typedef int (*aclrt_set_device_fn)(int);
 typedef int (*aclrt_reset_device_fn)(int);
 typedef int (*aclrt_malloc_fn)(void **, size_t, int);
 typedef int (*aclrt_free_fn)(void *);
-/* aclrtMemcpy(dst, destMax, src, count, kind) — kind 2 = DEVICE_TO_HOST */
 typedef int (*aclrt_memcpy_fn)(void *, size_t, const void *, size_t, int);
 
 enum {
+	XDS_ACL_MEMCPY_HOST_TO_DEVICE = 1,
 	XDS_ACL_MEMCPY_DEVICE_TO_HOST = 2,
 };
 
@@ -34,9 +34,8 @@ struct acl_api {
 
 static struct acl_api g_acl;
 
-static int acl_load(void)
+static int acl_load(const char *path)
 {
-	const char *path;
 	char errbuf[256];
 
 	if (g_acl.handle) {
@@ -44,7 +43,6 @@ static int acl_load(void)
 		return 0;
 	}
 
-	path = getenv("ASCEND_ACL_LIB");
 	if (!path || !*path)
 		path = "libascendcl.so";
 	g_acl.handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -52,7 +50,7 @@ static int acl_load(void)
 		snprintf(errbuf, sizeof(errbuf), "%s", dlerror());
 		fprintf(stderr,
 			"hbm_acl: dlopen(%s) failed: %s\n"
-			"  Set ASCEND_ACL_LIB or source Ascend set_env.sh\n",
+			"  Source Ascend set_env.sh or specify the ACL library path\n",
 			path, errbuf);
 		return -ENOENT;
 	}
@@ -87,8 +85,8 @@ static void acl_unload(void)
 	memset(&g_acl, 0, sizeof(g_acl));
 }
 
-int xds_hbm_alloc(struct xds_hbm_buf *buf, int device_id, size_t size,
-		  int malloc_policy)
+int xds_hbm_alloc_with_acl(struct xds_hbm_buf *buf, int device_id, size_t size,
+			   int malloc_policy, const char *acl_path)
 {
 	void *addr = NULL;
 	int ret;
@@ -97,7 +95,7 @@ int xds_hbm_alloc(struct xds_hbm_buf *buf, int device_id, size_t size,
 		return -EINVAL;
 	memset(buf, 0, sizeof(*buf));
 
-	ret = acl_load();
+	ret = acl_load(acl_path);
 	if (ret)
 		return ret;
 
@@ -141,6 +139,12 @@ int xds_hbm_alloc(struct xds_hbm_buf *buf, int device_id, size_t size,
 	return 0;
 }
 
+int xds_hbm_alloc(struct xds_hbm_buf *buf, int device_id, size_t size, int malloc_policy)
+{
+	return xds_hbm_alloc_with_acl(buf, device_id, size, malloc_policy,
+				      getenv("ASCEND_ACL_LIB"));
+}
+
 void xds_hbm_free(struct xds_hbm_buf *buf)
 {
 	if (!buf || !buf->active)
@@ -155,29 +159,38 @@ void xds_hbm_free(struct xds_hbm_buf *buf)
 	memset(buf, 0, sizeof(*buf));
 }
 
-int xds_hbm_memcpy_d2h(void *host, const void *device, size_t n)
+static int hbm_memcpy(void *dst, const void *src, size_t n, int kind, const char *direction)
 {
 	int ret;
 
-	if (!host || !device || !n)
+	if (!dst || !src || !n)
 		return -EINVAL;
 	if (!g_acl.handle || !g_acl.memcpy)
 		return -ENODEV;
 
-	ret = g_acl.memcpy(host, n, device, n, XDS_ACL_MEMCPY_DEVICE_TO_HOST);
+	ret = g_acl.memcpy(dst, n, src, n, kind);
 	if (ret != 0) {
-		fprintf(stderr,
-			"hbm_acl: aclrtMemcpy D2H (n=%zu) failed: %d\n", n, ret);
+		fprintf(stderr, "hbm_acl: aclrtMemcpy %s (n=%zu) failed: %d\n", direction, n, ret);
 		return ret > 0 ? -EIO : ret;
 	}
 	return 0;
+}
+
+int xds_hbm_memcpy_d2h(void *host, const void *device, size_t n)
+{
+	return hbm_memcpy(host, device, n, XDS_ACL_MEMCPY_DEVICE_TO_HOST, "D2H");
+}
+
+int xds_hbm_memcpy_h2d(void *device, const void *host, size_t n)
+{
+	return hbm_memcpy(device, host, n, XDS_ACL_MEMCPY_HOST_TO_DEVICE, "H2D");
 }
 
 static int acl_set_begin(int device_id)
 {
 	int ret;
 
-	ret = acl_load();
+	ret = acl_load(getenv("ASCEND_ACL_LIB"));
 	if (ret)
 		return ret;
 

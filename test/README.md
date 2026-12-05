@@ -10,6 +10,80 @@ nodes, namespace and partition sizes in sectors, NDS regular-file and
 block-device registration/deletion, the device-name `add_topo` and `del_topo`
 wrappers, internal deletion without sysfs lookups, and errors.
 
+## NDS regular-file write tests
+
+Use a scratch directory on a filesystem that supports direct I/O and
+FIEMAP. The host regression uses real Linux AIO and mock XDS and ACL calls.
+Run it once with each mock library.
+
+```sh
+make -C test nds_write_fb_test nds_write_fb_mock_acl.so nds_write_fb_mock_acl_scalar.so
+./test/nds_write_fb_test "$scratch_dir" "$PWD/test/nds_write_fb_mock_acl.so"
+./test/nds_write_fb_test "$scratch_dir" "$PWD/test/nds_write_fb_mock_acl_scalar.so"
+```
+
+On A2, use a loaded UAPI v0.1 driver and a scratch directory on supported
+NVMe. The Python test writes a known HBM pattern and checks it through POSIX
+and NDS readback.
+
+```sh
+make -C file_p2p binding
+PYTHONPATH=file_p2p python3 test/python_nds_write_fb_test.py "$scratch_dir" --device 0
+```
+
+Build the native performance benchmark with `make -C test nds_write_fb_bench`.
+Use `--iodepth` for the NDS queue depth and `--aio-depth` for the libaio queue
+depth. Both default to 32. Use `--completion-batch` to set how many completions
+the benchmark waits for before it refills the queue. The default is 8 or the
+queue depth, whichever is smaller. The final reap can wait for fewer requests.
+`--iov-batch` sets the number of vectors in one NDS request.
+
+### A2 write fallback and XDS comparison
+
+Build one benchmark binary from `wt_xds_write_fb`. Run WFB on written and
+unwritten extents. Raw XDS P2P writes require written extents on this driver.
+Use a supported NVMe scratch directory so that the benchmark prepares the
+required extent state before each pass. Use registered HBM for all runs.
+
+Each IOCB writes 64 IOVs, followed by a 128 KiB gap before the next IOCB.
+Each pass writes 2 GiB of payload. The file spans the payload and the gaps.
+For each IOV size, `--iov-seed 1` gives the same shuffled HBM offsets per
+queue slot in all three configurations. Each IOCB uses the offsets for its
+slot.
+
+| IOV size | Payload per IOCB | IOCBs per pass | HBM buffer size |
+| --- | --- | --- | --- |
+| 16 KiB | 1 MiB | 2048 | 64 MiB |
+| 32 KiB | 2 MiB | 1024 | 128 MiB |
+| 64 KiB | 4 MiB | 512 | 256 MiB |
+
+Use queue depth 64 and `--completion-batch 8` for all configurations.
+The benchmark reaps up to eight completions per batch before it refills the
+queue. Run one warmup and three measured passes per configuration. Set
+`scratch_dir` to the scratch directory and `device` to the A2 device index.
+
+```sh
+make -C test nds_write_fb_bench
+for iov_kib in 16 32 64; do
+    for run in fallback:unwritten fallback:written nds:written; do
+        NDS_LIB_ENV_WRITE_FB_D2H=thread NDS_LIB_ENV_WRITE_FB_BUF_SIZE=128M \
+            NDS_LIB_ENV_WRITE_FB_CHUNK_SIZE=1M \
+            ./test/nds_write_fb_bench "$scratch_dir" --device "$device" \
+            --path "${run%:*}" --extent "${run#*:}" --register-hbm \
+            --iov-kib "$iov_kib" --iov-batch 64 --iodepth 64 --gap-kib 128 \
+            --iov-seed 1 --completion-batch 8 --payload-mib 2048 \
+            --warmup 1 --iterations 3
+    done
+done
+```
+
+For each IOV size, compare WFB on unwritten and written extents. Compare
+WFB with raw XDS on written extents. Use the mean GB/s from the verified
+passes.
+
+The test matrix and comparison commands are in section 15.2 of
+`design/nds_write_fallback.md`.
+
 ## VM tests
 
 `basic_test.sh` is a destructive end-to-end test for the XDS direct read/write

@@ -35,6 +35,14 @@ int __wrap_p2p_open_dev(void)
 	return fd;
 }
 
+/* Exercise regular-file P2P after an upgraded driver disables fallback. */
+int __wrap_p2p_check_uapi(int fd, uint32_t *version)
+{
+	(void)fd;
+	*version = P2P_UAPI_VERSION + 1;
+	return 0;
+}
+
 static off_t file_size(int fd)
 {
 	struct stat st;
@@ -54,12 +62,6 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 	va_start(ap, request);
 	arg = va_arg(ap, void *);
 	va_end(ap);
-	if (request == IOCTL_GET_INFO) {
-		struct p2p_device_info *info = arg;
-
-		info->version = P2P_UAPI_VERSION;
-		return 0;
-	}
 	if (request == IOCTL_REGISTER_MEM) {
 		struct p2p_mem_register_param *p = arg;
 		const struct p2p_mem_range *r = (const void *)(uintptr_t)p->ranges;
@@ -145,21 +147,28 @@ static void reset_files(void)
 	fiemap_calls = 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	struct nds_init_param init = { 0 };
 	struct nds_io_ctx_param params = { .max_io_cnt = 2 };
 	struct nds_io_ctx *ctx;
 	struct nds_io_vec iov = { .buf_addr = 4096, .buf_len = 4096 };
 	struct nds_io_cb cb[2] = { 0 };
-	char first[] = "/tmp/xds-nds-first.XXXXXX";
-	char second[] = "/tmp/xds-nds-second.XXXXXX";
+	const char *scratch = argc == 2 ? argv[1] : getenv("TMPDIR");
+	char *first = NULL, *second = NULL;
 	unsigned int i;
 
+	assert(argc <= 2);
+	if (!scratch)
+		scratch = "/tmp";
+	assert(asprintf(&first, "%s/xds-nds-first.XXXXXX", scratch) >= 0);
+	assert(asprintf(&second, "%s/xds-nds-second.XXXXXX", scratch) >= 0);
 	target_fd[0] = mkstemp(first);
 	target_fd[1] = mkstemp(second);
 	assert(target_fd[0] >= 0 && target_fd[1] >= 0);
 	assert(unlink(first) == 0 && unlink(second) == 0);
+	free(first);
+	free(second);
 	assert(nds_init(&init) == 0);
 	assert(nds_io_new_ctx(&params, &ctx) == 0);
 	for (i = 0; i < 2; i++) {
