@@ -9,7 +9,7 @@ NDS_VERSION := $(P2P_UAPI_MAJOR).$(P2P_UAPI_MINOR)
 NDS_LIB := libnds.so.$(NDS_VERSION)
 NDS_SONAME := libnds.so.$(NDS_VERSION)
 
-NDS_SRCS := nds_api.c p2p_common.c
+NDS_SRCS := nds_api.c nds_write_fb.c nds_acl.c p2p_common.c
 NDS_OBJS := $(NDS_SRCS:.c=.o)
 NDS_DEPS := $(addprefix .,$(NDS_OBJS:.o=.d))
 
@@ -21,7 +21,7 @@ binding:
 	python3 setup.py build_ext --inplace
 
 $(NDS_LIB): $(NDS_OBJS)
-	$(CC) -shared -Wl,-soname,$(NDS_SONAME) -o $@ $(NDS_OBJS) -lpthread
+	$(CC) -shared -Wl,-soname,$(NDS_SONAME) -o $@ $(NDS_OBJS) -lpthread -ldl
 	ln -sf libnds.so.$(NDS_VERSION) libnds.so
 
 %.o: %.c
