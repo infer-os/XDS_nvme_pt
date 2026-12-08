@@ -13,7 +13,8 @@ TEST_BINS := crc32_verify c_api_test mem_registration_test direct_io_test \
 	topo_test rw_api_test uapi_rw_test nds_api_test nds_example nds_bw_bench \
 	nds_crc_verify coverage_errors topo_devt_test prepare_extents_test \
 	file_raw_write_test nds_file_prepare_test nds_topology_test \
-	nds_multi_range_perf nds_write_fb_test nds_write_fb_bench
+	nds_multi_range_perf nds_write_fb_test nds_write_fb_bench \
+	loop_unwritten_test
 
 NDS_WRITE_FB_TEST_LIBS := nds_write_fb_mock_acl.so nds_write_fb_mock_acl_scalar.so
 
@@ -43,6 +44,13 @@ file_raw_write_test: file_raw_write_test.c ../file_p2p/file_p2p_api.c \
 		../file_p2p/p2p_common.h ../p2p_dev_uapi.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ \
 		file_raw_write_test.c ../file_p2p/file_p2p_api.c \
+		../file_p2p/p2p_common.c
+
+loop_unwritten_test: loop_unwritten_test.c ../file_p2p/file_p2p_api.c \
+		../file_p2p/p2p_common.c ../file_p2p/file_p2p_api.h \
+		../file_p2p/p2p_common.h ../p2p_dev_uapi.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ \
+		loop_unwritten_test.c ../file_p2p/file_p2p_api.c \
 		../file_p2p/p2p_common.c
 
 nds_file_prepare_test: nds_file_prepare_test.c \

@@ -716,6 +716,18 @@ test_loop()
 	cleanup_storage
 }
 
+test_loop_unwritten_readback()
+{
+	log "loop unwritten extents across a topology re-add"
+	create_loop
+	next_seed
+	run_logged_rw_case "loop-unwritten.c.regression" \
+		"$SCRIPT_DIR/loop_unwritten_test" --topology "$LOOP_DEV" \
+		--backing "$LOOP_BACKING" --scratch "$DEV2" \
+		--cmb-va $((96 * 1024 * 1024 - 512))
+	cleanup_storage
+}
+
 run_cq_live_smoke()
 {
 	local cq_workers=8 cq_iterations=16
@@ -808,6 +820,7 @@ main()
 	test_raid0_partitions
 	test_raid0_same_namespace
 	test_loop
+	test_loop_unwritten_readback
 	log "All XDS C, Python, and NDS API tests passed"
 }
 

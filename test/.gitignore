@@ -19,3 +19,4 @@
 /nds_write_fb_mock_acl.so
 /nds_write_fb_mock_acl_scalar.so
 /nds_write_fb_bench
+/loop_unwritten_test
