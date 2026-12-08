@@ -2,8 +2,6 @@
 #define pr_fmt(fmt) "p2p: " fmt
 
 #include <linux/atomic.h>
-#include <linux/bitmap.h>
-#include <linux/bitops.h>
 #include <linux/blkdev.h>
 #include <linux/err.h>
 #include <linux/kdev_t.h>
@@ -21,11 +19,6 @@
 #include "topo.h"
 
 #define P2P_SYSFS_BDEV_PATH_MAX 48
-
-#define P2P_TOPO_KIND_NVME 0U
-#define P2P_TOPO_KIND_LINEAR 1U
-#define P2P_TOPO_KIND_RAID0 2U
-#define P2P_TOPO_KIND_LOOP 3U
 
 /* 256K entries, 1 MiB. Coarsen the slot until the table fits. */
 #define LOOP_INDEX_MAX_SLOTS (1U << 18)
@@ -47,18 +40,11 @@ static void topo_debugfs_show_one(struct seq_file *seq, const struct topo *topo)
 	    (!strcmp(topo->name, "loop") && topo->loop_stripe))
 		seq_printf(seq, "  chunk_sectors: 0x%llx\n",
 			   1ULL << topo->priv.chunk_sectors_shift);
-	if (!strcmp(topo->name, "loop")) {
-		u32 unwritten = 0;
-
-		for (i = 0; i < topo->nr_extents; i++) {
-			if (topo->extents[i].flags & P2P_TOPO_EXTENT_UNWRITTEN)
-				unwritten++;
-		}
+	if (!strcmp(topo->name, "loop"))
 		seq_printf(seq,
-			   "  extents: %u unwritten: %u index_slots: %u index_shift: %u\n",
-			   topo->nr_extents, unwritten, topo->loop_index_slots,
+			   "  extents: %u index_slots: %u index_shift: %u\n",
+			   topo->nr_extents, topo->loop_index_slots,
 			   topo->loop_index_shift);
-	}
 	for (i = 0; i < topo->nr_bdevs; i++) {
 		bdev = &topo->bdevs[i];
 		seq_printf(seq,
@@ -318,124 +304,6 @@ static struct topo_extent *loop_find_extent(struct topo *topo, u64 from_sector)
 	return NULL;
 }
 
-static unsigned long *topo_extent_bitmap(u64 nbits)
-{
-	size_t bytes;
-
-	if (!nbits)
-		return NULL;
-	bytes = BITS_TO_LONGS(nbits) * sizeof(unsigned long);
-	if (!bytes)
-		return NULL;
-	return kvzalloc(bytes, GFP_KERNEL);
-}
-
-static u32 loop_same_state_run(const struct topo_extent *extent, u64 offset,
-			       u32 nr, bool written)
-{
-	unsigned long *bits = READ_ONCE(extent->written);
-	unsigned long end;
-	unsigned long pos;
-	u64 remain;
-
-	remain = extent->size_sector - offset;
-	if (nr < remain)
-		remain = nr;
-	if (!bits)
-		return written ? 0 : (u32)remain;
-	end = offset + remain;
-	if (written) {
-		if (!test_bit(offset, bits))
-			return 0;
-		pos = find_next_zero_bit(bits, end, offset);
-	} else {
-		if (test_bit(offset, bits))
-			return 0;
-		pos = find_next_bit(bits, end, offset);
-	}
-	return (u32)(pos - offset);
-}
-
-int topo_loop_read_span(const struct topo *topo, u64 sector, u32 nr,
-			u32 *disk_nr, u32 *zero_nr)
-{
-	struct topo_extent *extent;
-	u64 offset;
-
-	*disk_nr = nr;
-	*zero_nr = 0;
-	if (!topo || topo->kind != P2P_TOPO_KIND_LOOP || !nr)
-		return 0;
-
-	extent = loop_find_extent((struct topo *)topo, sector);
-	if (!extent || !(extent->flags & P2P_TOPO_EXTENT_UNWRITTEN))
-		return 0;
-
-	offset = sector - extent->logical_start;
-	*zero_nr = loop_same_state_run(extent, offset, nr, false);
-	if (*zero_nr) {
-		*disk_nr = 0;
-		return 0;
-	}
-	*disk_nr = loop_same_state_run(extent, offset, nr, true);
-	return 0;
-}
-
-static int topo_loop_ensure_written(struct topo_extent *extent)
-{
-	unsigned long *bits;
-	unsigned long *old;
-
-	bits = READ_ONCE(extent->written);
-	if (bits)
-		return 0;
-	bits = topo_extent_bitmap(extent->size_sector);
-	if (!bits)
-		return -ENOMEM;
-	old = cmpxchg(&extent->written, NULL, bits);
-	if (old)
-		kvfree(bits);
-	return 0;
-}
-
-int topo_loop_prepare_write(struct topo *topo, u64 sector, u32 nr)
-{
-	struct topo_extent *extent;
-	u64 offset;
-
-	if (!topo || topo->kind != P2P_TOPO_KIND_LOOP || !nr)
-		return 0;
-	extent = loop_find_extent(topo, sector);
-	if (!extent || !(extent->flags & P2P_TOPO_EXTENT_UNWRITTEN))
-		return 0;
-	offset = sector - extent->logical_start;
-	if (nr > extent->size_sector - offset)
-		return -EINVAL;
-	return topo_loop_ensure_written(extent);
-}
-
-void topo_loop_mark_written(struct topo *topo, u64 sector, u32 nr)
-{
-	struct topo_extent *extent;
-	unsigned long *bits;
-	u64 offset;
-	u32 i;
-
-	if (!topo || topo->kind != P2P_TOPO_KIND_LOOP || !nr)
-		return;
-	extent = loop_find_extent(topo, sector);
-	if (!extent || !(extent->flags & P2P_TOPO_EXTENT_UNWRITTEN))
-		return;
-	bits = READ_ONCE(extent->written);
-	if (!bits)
-		return;
-	offset = sector - extent->logical_start;
-	if (nr > extent->size_sector - offset)
-		return;
-	for (i = 0; i < nr; i++)
-		set_bit(offset + i, bits);
-}
-
 static int loop_map_sector(struct topo *topo, u64 from_sector,
 			   u32 in_nr_sectors, struct topo_bdev **to_bdev,
 			   u64 *to_sector, u32 *out_nr_sectors)
@@ -497,10 +365,6 @@ static void topo_release_handles(struct topo *topo)
 			if (topo->bdevs[i].handle)
 				p2p_bdev_release(topo->bdevs[i].handle);
 		}
-	}
-	if (topo->extents) {
-		for (i = 0; i < topo->nr_extents; i++)
-			kvfree(topo->extents[i].written);
 	}
 	kfree(topo->extents);
 	kvfree(topo->loop_index);
@@ -582,7 +446,6 @@ static int topo_validate_linear(struct topo *topo, const struct topo_user_cfg *c
 	}
 
 	topo->size_sector = size;
-	topo->kind = P2P_TOPO_KIND_LINEAR;
 	topo->ops = &linear_ops;
 	return 0;
 }
@@ -608,7 +471,6 @@ static int topo_validate_nvme(struct topo *topo, const struct topo_user_cfg *cfg
 	}
 
 	topo->size_sector = size;
-	topo->kind = P2P_TOPO_KIND_NVME;
 	topo->ops = &nvme_ops;
 	return 0;
 }
@@ -672,7 +534,6 @@ static int topo_validate_raid0(struct topo *topo,
 
 	topo->size_sector = size;
 	topo->priv.chunk_sectors_shift = cfg->extra[0];
-	topo->kind = P2P_TOPO_KIND_RAID0;
 	topo->ops = &raid0_ops;
 	return 0;
 }
@@ -761,11 +622,9 @@ static int topo_validate_loop(struct topo *topo,
 			return -EINVAL;
 
 		topo->extents[i].dev_index = extent->dev_index;
-		topo->extents[i].flags = extent->reserved;
 		topo->extents[i].logical_start = size - extent->size_sector;
 		topo->extents[i].size_sector = extent->size_sector;
 		topo->extents[i].start_sector = extent->start_sector;
-		topo->extents[i].written = NULL;
 	}
 	if (size != p2p_bdev_nr_sectors(p2p_handle_to_bdev(topo->top_handle)))
 		return -EINVAL;
@@ -777,7 +636,6 @@ static int topo_validate_loop(struct topo *topo,
 	err = topo_build_loop_index(topo);
 	if (err)
 		return err;
-	topo->kind = P2P_TOPO_KIND_LOOP;
 	topo->ops = &loop_ops;
 	return 0;
 }

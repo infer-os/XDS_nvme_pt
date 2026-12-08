@@ -24,16 +24,9 @@ struct topo_bdev {
 
 struct topo_extent {
 	u32 dev_index;
-	u32 flags;
 	u64 logical_start;
 	u64 size_sector;
 	u64 start_sector;
-	/*
-	 * Sectors written since registration, relative to logical_start.
-	 * NULL means the whole unwritten extent still reads as zeros.
-	 * Published with cmpxchg; ranges themselves stay immutable.
-	 */
-	unsigned long *written;
 };
 
 union topo_priv {
@@ -49,7 +42,6 @@ struct topo_ops {
 struct topo {
 	char name[P2P_TOPO_NAME_LEN];
 	const struct topo_ops *ops;
-	u8 kind;
 	dev_t top_dev;
 	u64 size_sector;
 	u32 nr_bdevs;
@@ -86,16 +78,5 @@ int topo_add(const struct topo_user_cfg *cfg, struct shared_topo_list *list);
 void topo_del(struct topo *topo);
 struct topo *topo_get(struct block_device *top_bdev);
 void topo_put(struct topo *topo);
-
-/*
- * Leading run of a loop read. zero_nr sectors read as zeros; otherwise the
- * next disk_nr sectors are real. Non-loop topologies set disk_nr to nr.
- */
-int topo_loop_read_span(const struct topo *topo, u64 sector, u32 nr,
-			u32 *disk_nr, u32 *zero_nr);
-/* Allocate the written bitmap before a write into an unwritten extent. */
-int topo_loop_prepare_write(struct topo *topo, u64 sector, u32 nr);
-/* Record a write that has been queued to the backing device. */
-void topo_loop_mark_written(struct topo *topo, u64 sector, u32 nr);
 
 #endif

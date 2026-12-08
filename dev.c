@@ -1484,27 +1484,6 @@ static const char *p2p_io_op_name(u32 op)
 	return op == P2P_IO_WRITE ? "write" : "read";
 }
 
-static int p2p_zero_pa(u64 pa, u32 nr_sectors)
-{
-	/* Keep each mapping modest; one iov segment can be up to 2 GiB. */
-	const u32 chunk = (1U << 20) >> SECTOR_SHIFT;
-
-	while (nr_sectors) {
-		u32 n = min(nr_sectors, chunk);
-		size_t len = (size_t)n << SECTOR_SHIFT;
-		void __iomem *addr;
-
-		addr = ioremap(pa, len);
-		if (!addr)
-			return -ENOMEM;
-		memset_io(addr, 0, len);
-		iounmap(addr);
-		pa += len;
-		nr_sectors -= n;
-	}
-	return 0;
-}
-
 static int do_io(struct p2p_io_context *io_ctx, struct block_device *bdev, unsigned int nsid,
 		 u64 sector, unsigned int sector_nr, u64 paddr)
 {
@@ -1571,40 +1550,6 @@ static int do_ios(struct p2p_io_context *io_ctx, struct topo *topo,
 			struct block_device *to_bdev;
 			u64 to_sector;
 			u32 topo_limit = left;
-			u32 disk_nr = left;
-			u32 zero_nr = 0;
-
-			if (io_ctx->op == P2P_IO_READ) {
-				err = topo_loop_read_span(topo, sector, left,
-							  &disk_nr, &zero_nr);
-				if (err)
-					goto out;
-				if (zero_nr) {
-					to_submit = min_t(u32, zero_nr,
-							  p2p_iov_iter_single_seg_sectors(&iter));
-					if (!to_submit) {
-						pr_err("zero %s ext %u sectors 0x%x iov bytes 0x%llx\n",
-						       p2p_io_op_name(io_ctx->op), i, left,
-						       p2p_iov_iter_count(&iter));
-						err = -EINVAL;
-						goto out;
-					}
-					err = p2p_zero_pa(p2p_iov_iter_addr(&iter),
-							  to_submit);
-					if (err)
-						goto out;
-					sector += to_submit;
-					left -= to_submit;
-					p2p_iov_iter_advance(&iter,
-							     (u64)to_submit << SECTOR_SHIFT);
-					continue;
-				}
-				if (!disk_nr) {
-					err = -EIO;
-					goto out;
-				}
-				topo_limit = disk_nr;
-			}
 
 			err = topo->ops->map_sector(topo, sector, topo_limit,
 						     &topo_bdev, &to_sector,
@@ -1616,23 +1561,16 @@ static int do_ios(struct p2p_io_context *io_ctx, struct topo *topo,
 			to_submit = min3(topo_limit, p2p_queue_max_sectors(to_bdev),
 					 p2p_iov_iter_single_seg_sectors(&iter));
 			if (!to_submit) {
-				pr_err("zero %s ext %u sectors 0x%x iov bytes 0x%llx\n",
+				pr_err("no progress %s ext %u sectors 0x%x iov bytes 0x%llx\n",
 				       p2p_io_op_name(io_ctx->op), i, left,
 				       p2p_iov_iter_count(&iter));
 				err = -EINVAL;
 				goto out;
 			}
-			if (io_ctx->op == P2P_IO_WRITE) {
-				err = topo_loop_prepare_write(topo, sector, to_submit);
-				if (err)
-					goto out;
-			}
 			err = do_io(io_ctx, to_bdev, topo_bdev->nsid, to_sector, to_submit,
 				    p2p_iov_iter_addr(&iter));
 			if (err)
 				goto out;
-			if (io_ctx->op == P2P_IO_WRITE)
-				topo_loop_mark_written(topo, sector, to_submit);
 			sector += to_submit;
 			left -= to_submit;
 
