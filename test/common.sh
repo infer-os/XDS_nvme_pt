@@ -631,6 +631,7 @@ create_loop()
 
 	wipe_test_devices
 	LOOP_FS_DIR=$WORK_DIR/loopfs
+	mkdir -p "$LOOP_FS_DIR"
 	mkfs.ext4 -F -q -b 4096 "$DEV1"
 	mount -o noatime "$DEV1" "$LOOP_FS_DIR"
 	LOOP_BACKING=$LOOP_FS_DIR/loop.img

@@ -712,8 +712,14 @@ test_loop()
 	create_loop
 	next_seed
 	run_block_matrix "$LOOP_DEV" loop "$SEED"
-	run_ext4_sizes "$LOOP_DEV" loop
 	cleanup_storage
+	# No ext4 phase on the loop device: mkfs.ext4 discards by default and
+	# the loop forwards the discard as a punch hole into the backing file,
+	# which loop discovery rejects. A filesystem inside the loop may also
+	# split or deallocate backing extents at run time. The loop contract
+	# documents that filesystem changes inside the loop are not observed;
+	# the block matrix and the unwritten re-add regression cover the
+	# topology.
 }
 
 test_loop_unwritten_readback()

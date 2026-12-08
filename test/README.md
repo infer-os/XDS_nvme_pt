@@ -140,11 +140,13 @@ RAID0 topology. Sparse, shared/reflinked, encrypted, inline-data, or otherwise
 unstable FIEMAP extents are rejected. Unwritten extents are mapped as raw
 storage: XDS does not zero-fill them and does not track written sectors. Write
 a range before you read it through XDS. `basic_test.sh` covers the loop
-topology end to end like MD RAID0: it runs the block matrix and the ext4
-sizes against a loop device over ext4 and NVMe. It also regression-tests
+topology with the raw block matrix, like MD RAID0, and regression-tests
 the unwritten contract: a raw XDS write into an unwritten backing extent
 survives a topology re-add, and a read of a never-written range completes
-without a content check.
+without a content check. There is no ext4 phase on the loop device:
+`mkfs.ext4` discards by default, the loop forwards the discard as a punch
+hole into the backing file, and loop discovery rejects the gap. The loop
+contract does not observe filesystem changes inside the loop.
 
 The two variables are mandatory. There is intentionally no additional
 destructive confirmation because the devices are required to belong to a
