@@ -137,7 +137,9 @@ sudo ./test/nds_topology_test /dev/loop1
 Loop devices are supported when direct I/O is enabled (`losetup --direct-io=on`)
 and the backing file is fully allocated on a supported NVMe, dm-linear, or MD
 RAID0 topology. Sparse, shared/reflinked, encrypted, inline-data, or otherwise
-unstable FIEMAP extents are rejected.
+unstable FIEMAP extents are rejected. Unwritten extents are mapped as raw
+storage: XDS does not zero-fill them and does not track written sectors. Write
+a range before you read it through XDS.
 
 The two variables are mandatory. There is intentionally no additional
 destructive confirmation because the devices are required to belong to a
