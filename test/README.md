@@ -139,7 +139,9 @@ and the backing file is fully allocated on a supported NVMe, dm-linear, or MD
 RAID0 topology. Sparse, shared/reflinked, encrypted, inline-data, or otherwise
 unstable FIEMAP extents are rejected. Unwritten extents are mapped as raw
 storage: XDS does not zero-fill them and does not track written sectors. Write
-a range before you read it through XDS.
+a range before you read it through XDS. `basic_test.sh` covers the loop
+topology end to end like MD RAID0: it runs the block matrix and the ext4
+sizes against a loop device over ext4 and NVMe.
 
 The two variables are mandatory. There is intentionally no additional
 destructive confirmation because the devices are required to belong to a

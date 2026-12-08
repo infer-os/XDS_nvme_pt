@@ -706,6 +706,16 @@ test_raid0_same_namespace()
 	cleanup_storage
 }
 
+test_loop()
+{
+	log "loop device over ext4 and NVMe"
+	create_loop
+	next_seed
+	run_block_matrix "$LOOP_DEV" loop "$SEED"
+	run_ext4_sizes "$LOOP_DEV" loop
+	cleanup_storage
+}
+
 run_cq_live_smoke()
 {
 	local cq_workers=8 cq_iterations=16
@@ -797,6 +807,7 @@ main()
 	test_raid0_slot_order
 	test_raid0_partitions
 	test_raid0_same_namespace
+	test_loop
 	log "All XDS C, Python, and NDS API tests passed"
 }
 

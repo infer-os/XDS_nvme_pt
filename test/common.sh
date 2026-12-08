@@ -17,6 +17,7 @@ readonly PART_SIZE_SECTORS=$((60 * 1024 * 1024 / 512))
 readonly DM_NAME=xds_linear
 readonly DM_PATH=/dev/mapper/$DM_NAME
 readonly MD_DEV=/dev/md/xds_test
+readonly LOOP_SIZE=$((48 << 20))
 
 WORK_BASE=${XDS_TEST_WORKDIR:-}
 WORK_DIR=
@@ -29,6 +30,10 @@ BAR2_START=
 MOUNT_DIR=
 DM_CREATED=0
 MD_CREATED=0
+LOOP_CREATED=0
+LOOP_DEV=
+LOOP_FS_DIR=
+LOOP_BACKING=
 PARTITION_CREATED=0
 PART_DEV1=
 PART_DEV2=
@@ -77,6 +82,15 @@ cleanup_storage()
 			>/dev/null 2>&1
 		MD_CREATED=0
 	fi
+	if (( LOOP_CREATED )); then
+		losetup -d "$LOOP_DEV" >/dev/null 2>&1
+		LOOP_CREATED=0
+		LOOP_DEV=
+	fi
+	if [[ -n ${LOOP_FS_DIR:-} ]] && mountpoint -q "$LOOP_FS_DIR"; then
+		umount "$LOOP_FS_DIR"
+		wipefs -a -f "$DEV1" >/dev/null 2>&1
+	fi
 	if (( PARTITION_CREATED )); then
 		wipefs -a -f "$DEV1" "$DEV2" >/dev/null 2>&1
 		PARTITION_CREATED=0
@@ -114,8 +128,9 @@ require_commands()
 	local command
 	local missing=0
 
-	for command in awk blockdev cat chmod dmesg dmsetup findmnt grep insmod \
-		lsblk make mdadm mkdir mkfs.ext4 mktemp modinfo mount mountpoint \
+	for command in awk blockdev cat chmod dmesg dmsetup fallocate findmnt \
+		grep insmod losetup lsblk make mdadm mkdir mkfs.ext4 mktemp \
+		modinfo mount mountpoint \
 		python3 readlink rm rmmod sed sfdisk stat sync swapon tr udevadm umount \
 		wipefs; do
 		if ! command -v "$command" >/dev/null 2>&1; then
@@ -605,4 +620,29 @@ verify_raid0_slots()
 	done
 	[[ ${actual[0]:-} == "$expected0" && ${actual[1]:-} == "$expected1" ]] ||
 		die "RAID0 slots are ${actual[0]:-missing},${actual[1]:-missing}; expected $expected0,$expected1"
+}
+
+# Create a direct-I/O loop device over a fully allocated backing file on
+# ext4 over $DEV1. Loop discovery requires direct I/O and a regular backing
+# file; fallocate leaves the extents unwritten until something writes them.
+create_loop()
+{
+	local loop_name
+
+	wipe_test_devices
+	LOOP_FS_DIR=$WORK_DIR/loopfs
+	mkfs.ext4 -F -q -b 4096 "$DEV1"
+	mount -o noatime "$DEV1" "$LOOP_FS_DIR"
+	LOOP_BACKING=$LOOP_FS_DIR/loop.img
+	fallocate -l "$LOOP_SIZE" "$LOOP_BACKING"
+	if ! LOOP_DEV=$(losetup --find --show --direct-io=on "$LOOP_BACKING"); then
+		umount "$LOOP_FS_DIR"
+		die "failed to attach a direct-I/O loop device to $LOOP_BACKING"
+	fi
+	LOOP_CREATED=1
+	udevadm settle
+	[[ -b $LOOP_DEV ]] || die "$LOOP_DEV was not created"
+	loop_name=${LOOP_DEV##*/}
+	[[ $(<"/sys/class/block/$loop_name/loop/dio") == 1 ]] ||
+		die "$LOOP_DEV does not use direct I/O"
 }
