@@ -708,7 +708,7 @@ test_raid0_same_namespace()
 
 test_loop()
 {
-	log "loop device over ext4 and NVMe"
+	log "loop device backed by a file on ext4 over NVMe"
 	create_loop
 	next_seed
 	run_block_matrix "$LOOP_DEV" loop "$SEED"
