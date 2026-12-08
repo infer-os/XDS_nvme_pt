@@ -695,8 +695,7 @@ found:
 }
 
 static int append_loop_extent(struct topo_user_cfg *cfg, uint32_t dev_index,
-			      uint64_t start_sector, uint64_t size_sector,
-			      uint32_t flags)
+			      uint64_t start_sector, uint64_t size_sector)
 {
 	struct topo_user_extent *extents = topo_user_loop_extents(cfg);
 	struct topo_user_extent *previous;
@@ -709,7 +708,6 @@ static int append_loop_extent(struct topo_user_cfg *cfg, uint32_t dev_index,
 					    previous->size_sector,
 					    &previous_end) &&
 		    previous->dev_index == dev_index &&
-		    previous->reserved == flags &&
 		    previous_end == start_sector) {
 			if (__builtin_add_overflow(previous->size_sector,
 					   size_sector,
@@ -721,7 +719,7 @@ static int append_loop_extent(struct topo_user_cfg *cfg, uint32_t dev_index,
 	if (count >= P2P_TOPO_MAX_EXTENTS)
 		return -E2BIG;
 	extents[count].dev_index = dev_index;
-	extents[count].reserved = flags;
+	extents[count].reserved = 0;
 	extents[count].size_sector = size_sector;
 	extents[count].start_sector = start_sector;
 	cfg->extra[0]++;
@@ -731,7 +729,7 @@ static int append_loop_extent(struct topo_user_cfg *cfg, uint32_t dev_index,
 static int append_striped_loop_extent(struct topo_user_cfg *cfg,
 				      const struct topo_user_cfg *underlying,
 				      uint64_t physical_sector,
-				      uint64_t size_sector, uint32_t flags)
+				      uint64_t size_sector)
 {
 	uint64_t raid_sectors;
 	uint64_t end;
@@ -748,18 +746,17 @@ static int append_striped_loop_extent(struct topo_user_cfg *cfg,
 	    __builtin_add_overflow(physical_sector, size_sector, &end) ||
 	    end > raid_sectors)
 		return -EINVAL;
-	return append_loop_extent(cfg, 0, physical_sector, size_sector, flags);
+	return append_loop_extent(cfg, 0, physical_sector, size_sector);
 }
 
 static int flatten_loop_extent(struct topo_user_cfg *cfg,
 			       const struct topo_user_cfg *underlying,
 			       uint64_t physical_sector,
-			       uint64_t size_sector, uint32_t flags)
+			       uint64_t size_sector)
 {
 	if (!strcmp(underlying->name, "raid0"))
 		return append_striped_loop_extent(cfg, underlying,
-						  physical_sector, size_sector,
-						  flags);
+						  physical_sector, size_sector);
 
 	while (size_sector) {
 		uint64_t component_sector;
@@ -771,8 +768,7 @@ static int flatten_loop_extent(struct topo_user_cfg *cfg,
 					  &dev_index, &component_sector, &mapped);
 		if (err)
 			return err;
-		err = append_loop_extent(cfg, dev_index, component_sector, mapped,
-					 flags);
+		err = append_loop_extent(cfg, dev_index, component_sector, mapped);
 		if (err)
 			return err;
 		physical_sector += mapped;
@@ -852,9 +848,7 @@ static int discover_loop_extents(int backing_fd, uint64_t backing_offset,
 		}
 		err = flatten_loop_extent(cfg, underlying,
 					  physical / P2P_SECTOR_SIZE,
-					  length / P2P_SECTOR_SIZE,
-					  (extent->fe_flags & FIEMAP_EXTENT_UNWRITTEN) ?
-					  P2P_TOPO_EXTENT_UNWRITTEN : 0);
+					  length / P2P_SECTOR_SIZE);
 		if (err)
 			goto out;
 		expected = logical_end;
@@ -978,21 +972,13 @@ static void print_topo_cfg(const struct topo_user_cfg *cfg)
 		       (unsigned long long)bdev->size_sector);
 	}
 	if (!strcmp(cfg->name, "loop")) {
-		const struct topo_user_extent *extents = topo_user_loop_extents(
-			(struct topo_user_cfg *)cfg);
-		unsigned long long unwritten = 0;
-
-		for (i = 0; i < cfg->extra[0]; i++) {
-			if (extents[i].reserved & P2P_TOPO_EXTENT_UNWRITTEN)
-				unwritten++;
-		}
 		if (cfg->extra[1])
-			printf("  loop extents: %llu unwritten: %llu raid0 chunk_shift: %llu\n",
-			       (unsigned long long)cfg->extra[0], unwritten,
+			printf("  loop extents: %llu raid0 chunk_shift: %llu\n",
+			       (unsigned long long)cfg->extra[0],
 			       (unsigned long long)cfg->extra[1] - 1);
 		else
-			printf("  loop extents: %llu unwritten: %llu\n",
-			       (unsigned long long)cfg->extra[0], unwritten);
+			printf("  loop extents: %llu\n",
+			       (unsigned long long)cfg->extra[0]);
 	}
 }
 
