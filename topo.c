@@ -606,8 +606,7 @@ static int topo_validate_loop(struct topo *topo,
 		const struct topo_user_extent *extent = &extents[i];
 		u64 end;
 
-		if ((extent->reserved & ~P2P_TOPO_EXTENT_UNWRITTEN) ||
-		    !extent->size_sector ||
+		if (extent->reserved || !extent->size_sector ||
 		    check_add_overflow(extent->start_sector,
 				       extent->size_sector, &end))
 			return -EINVAL;

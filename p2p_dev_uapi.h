@@ -128,13 +128,13 @@ struct topo_user_bdev {
  * extra[1] == chunk_sectors_shift + 1: bdevs[] is a RAID0 set. The extent is
  * a logical range on that set, dev_index is 0, and the kernel stripes it
  * onto a component at I/O time.
+ *
+ * Unwritten backing-file extents are mapped as raw storage. Write a range
+ * before you read it through XDS.
  */
-/* Read as zeros. A write through this topology clears the range. */
-#define P2P_TOPO_EXTENT_UNWRITTEN 1U
-
 struct topo_user_extent {
 	__u32 dev_index;
-	__u32 reserved;		/* P2P_TOPO_EXTENT_UNWRITTEN or 0 */
+	__u32 reserved;		/* must be zero */
 	__u64 size_sector;
 	__u64 start_sector;
 };
